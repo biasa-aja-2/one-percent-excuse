@@ -3,15 +3,41 @@
 Writes exactly one line to $MAKEFUN_OUTPUT_DIR/entry.txt
 (default /output): the excuse a laptop gives for dying at one
 percent battery, in the laptop's own voice. Pure Python stdlib only.
+
+How the joke is built (two beats, assembled by build_line()):
+  * Beat 1, the setup (SETUP): the laptop reports it has been stuck
+    at 1% for twenty minutes — an impossible, suspiciously long time
+    for a dying battery, which primes the reader to expect a
+    technical excuse.
+  * Beat 2, the twist (TWIST): it was never dying at all; it was
+    deliberately waiting to watch the panic in the owner's eyes one
+    last time. The laptop is not a victim of its battery, it is a
+    mischievous narrator enjoying the drama.
+The two beats are joined with a single space, so the finished line
+stays exactly one line of 120 characters with no trailing newline.
 """
 
 import os
 import sys
 
-TEXT = (
-    "1%. I've been at 1% for twenty minutes. I wasn't dying — "
-    "I was just waiting to see the panic in your eyes one last time."
+# Beat 1 — the setup: the laptop claims it has been stuck at 1%.
+SETUP = "1%. I've been at 1% for twenty minutes."
+# Beat 2 — the twist: it was never dying, it was watching on purpose.
+TWIST = (
+    "I wasn't dying — I was just waiting to see the panic "
+    "in your eyes one last time."
 )
+
+
+def build_line():
+    """Assemble the excuse from its two beats: the setup states the
+    impossible battery level, the twist reveals the laptop was
+    watching the owner's panic on purpose. The join is a single
+    space, so the result is exactly one line."""
+    return SETUP + " " + TWIST
+
+
+TEXT = build_line()
 
 
 def gate(text):
@@ -29,10 +55,33 @@ def gate(text):
         return "text is whitespace-only"
     if text != text.strip():
         return "leading/trailing whitespace"
+    if "\n" in text or "\r" in text:
+        return "contains newline (must be exactly one line)"
     try:
         text.encode("utf-8")
     except UnicodeEncodeError as exc:
         return "not UTF-8: %s" % exc
+    return None
+
+
+def verify_output(path):
+    """Independent self-verification: read entry.txt back from disk
+    and confirm it is byte-identical to TEXT and that the file mode
+    is 0644. Returns an error string, or None when everything
+    checks out."""
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError as exc:
+        return "cannot stat %s: %s" % (path, exc)
+    if mode != 0o644:
+        return "file mode %03o, expected 644" % mode
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError as exc:
+        return "cannot read %s: %s" % (path, exc)
+    if data != TEXT.encode("utf-8"):
+        return "file bytes differ from TEXT"
     return None
 
 
@@ -49,6 +98,9 @@ def main():
     os.chmod(path, 0o644)
     with open(path, "rb") as fh:
         data = fh.read()
+    if data.endswith(b"\n"):
+        print("trailing newline in file", file=sys.stderr)
+        return 1
     text_back = data.decode("utf-8")
     if text_back != TEXT:
         print("read-back mismatch", file=sys.stderr)
@@ -56,6 +108,10 @@ def main():
     problem = gate(text_back)
     if problem is not None:
         print("gate failed on read-back: %s" % problem, file=sys.stderr)
+        return 1
+    problem = verify_output(path)
+    if problem is not None:
+        print("verify failed: %s" % problem, file=sys.stderr)
         return 1
     print("wrote %s (%d characters)" % (path, len(TEXT)))
     return 0
